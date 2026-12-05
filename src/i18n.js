@@ -1,6 +1,22 @@
 'use strict';
 
 const serbian = {
+  'AI question': 'AI pitanje',
+  'INTERVIEW PRACTICE COACH': 'TRENER ZA VEŽBU INTERVJUA',
+  'mock interview · deck or CV': 'probni intervju · pitanja ili CV',
+  'QUESTION SOURCE': 'IZVOR PITANJA',
+  'PRACTICE DECK': 'PRIPREMLJENA PITANJA',
+  'offline · 0 AI tokens': 'lokalno · 0 AI tokena',
+  'FROM MY CV': 'IZ MOG CV-A',
+  'personalized · AI': 'personalizovano · AI',
+  'CV TEXT': 'TEKST CV-A',
+  '· stays on this Mac except for the AI request': '· ostaje na ovom Mac-u, osim u AI zahtevu',
+  'Paste the candidate CV as plain text: roles, projects, technologies, results…': 'Nalepite CV kandidata kao običan tekst: uloge, projekte, tehnologije, rezultate…',
+  'Each question is anchored to one item from the CV and the selected topic. The reference shows what a strong answer covers; it never invents results.': 'Svako pitanje se oslanja na jednu stavku iz CV-a i izabranu temu. Referenca pokazuje šta jak odgovor sadrži i nikad ne izmišlja rezultate.',
+  'Practice interviews aloud with a prepared deck or questions built from a CV, or run an ASMA feedback workshop.': 'Vežbajte intervju naglas uz pripremljena pitanja ili pitanja iz CV-a, ili vodite ASMA radionicu sa povratnom informacijom.',
+  'QUESTION AI SOURCE': 'AI IZVOR PITANJA',
+  'Preparing a question from the CV…': 'Pripremam pitanje iz CV-a…',
+  'The answer guide appears after SHOW ANSWER.': 'Smernice za odgovor se prikazuju posle PRIKAŽI ODGOVOR.',
   'Window transparency': 'Providnost prozora',
   'Decrease answer text size': 'Smanji tekst odgovora',
   'Increase answer text size': 'Povećaj tekst odgovora',

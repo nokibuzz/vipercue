@@ -15,6 +15,10 @@ const { findOfflineAnswer, loadBank } = require('./offline-answers.cjs');
 const { MockPractice, loadMockDeck, mockCommand } = require('./mock-practice.cjs');
 const { summarize } = require('./analytics.cjs');
 const { FeedbackRound, makeAsmaPrompt, offlineAsmaScaffold } = require('./feedbacker.cjs');
+const { CvPractice } = require('./cv-questions.cjs');
+const { features } = require('./edition.cjs');
+
+const FEATURES = features();
 
 let window;
 let transcriber;
@@ -37,6 +41,9 @@ let mockEntryId;
 let mockQuestionStartedAt = 0;
 let mockAudioMs = 0;
 let mockTranscriptionMs = 0;
+let mockSource = 'deck';
+let mockAbort;
+let mockLoading = false;
 let sessionSerial = 0;
 let answerAbort;
 let answerSerial = 0;
@@ -95,7 +102,7 @@ function createWindow() {
     }
   });
   window.setAlwaysOnTop(true, 'floating');
-  if (process.platform === 'darwin' || process.platform === 'win32') window.setContentProtection(true);
+  if (FEATURES.contentProtection && (process.platform === 'darwin' || process.platform === 'win32')) window.setContentProtection(true);
   window.loadFile(path.join(__dirname, 'index.html'));
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) shell.openExternal(url);
@@ -110,6 +117,9 @@ function stopSession() {
   manualJobSerial++;
   answerAbort?.abort();
   answerAbort = undefined;
+  mockAbort?.abort();
+  mockAbort = undefined;
+  mockLoading = false;
   answerSerial++;
   transcriber?.close();
   transcriber = undefined;
@@ -142,22 +152,69 @@ function stopSession() {
   emit('status', 'stopped');
 }
 
-function showMockQuestion(advance = false) {
-  if (!mockPractice) return null;
+function modelName() {
+  return provider === 'codex' ? CODEX_MODEL : provider === 'anthropic' ? CLAUDE_MODEL : provider === 'api' ? API_MODEL : OFFLINE_MODEL;
+}
+
+// One non-streaming request to the selected AI source. Used for CV practice questions.
+async function generateOnce(prompt, signal, maxTokens = 400) {
+  const model = modelName();
+  if (provider === 'codex') return generateWithCodex(prompt, signal, { model });
+  if (provider === 'anthropic') return generateWithClaude(prompt, apiKey, signal, { model, maxTokens });
+  if (provider === 'api') {
+    const response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, input: prompt, max_output_tokens: maxTokens, reasoning: { effort: 'low' } }),
+      signal
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error?.message || `AI request failed (${response.status})`);
+    const text = (data.output || []).flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text).join('');
+    return { text, usage: data.usage };
+  }
+  throw new Error('Choose Codex, Claude API or OpenAI API for CV questions.');
+}
+
+async function showMockQuestion(advance = false) {
+  if (!mockPractice || mockLoading) return null;
   if (advance && mockEntryId && !mockPractice.revealed) {
     history?.update(mockEntryId, { status: 'skipped', candidateAnswer: mockPractice.response, finishedAt: new Date().toISOString() });
   }
-  const item = advance || !mockPractice.current ? mockPractice.next() : mockPractice.current;
+  const practice = mockPractice;
+  let item;
+  if (mockSource === 'cv') {
+    if (!advance && practice.current) item = practice.current;
+    else {
+      mockLoading = true;
+      mockAbort = new AbortController();
+      emit('mock-loading', { index: practice.index + 1, total: practice.total });
+      try {
+        item = await practice.next(mockAbort.signal);
+      } catch (error) {
+        if (error.name !== 'AbortError' && practice === mockPractice) emit('error', error.message);
+        return null;
+      } finally {
+        if (practice === mockPractice) { mockLoading = false; mockAbort = undefined; }
+      }
+      if (practice !== mockPractice) return null;
+      if (item) recordUsage(item.usage);
+      advance = true;
+    }
+  } else {
+    item = advance || !practice.current ? practice.next() : practice.current;
+  }
   if (!item) {
     mockEntryId = undefined;
-    emit('mock-complete', { total: mockPractice.deck.length });
+    emit('mock-complete', { total: practice.deck.length });
     return null;
   }
   if (advance || !mockEntryId) {
     mockQuestionStartedAt = Date.now();
     mockAudioMs = 0;
     mockTranscriptionMs = 0;
-    mockEntryId = history?.question({ question: item.question, answer: item.answer, candidateAnswer: '', source: 'mock-md', category: item.category, deckId: item.id, audioMs: 0, transcriptionMs: 0, inputTokens: 0, outputTokens: 0, contextCharacters: 0, model: MOCK_MODEL, status: 'answering', askedAt: new Date(mockQuestionStartedAt).toISOString() });
+    const tokens = mockSource === 'cv' && item.usage ? { inputTokens: Number(item.usage.input_tokens) || 0, outputTokens: Number(item.usage.output_tokens) || 0, contextCharacters: item.promptCharacters || 0 } : { inputTokens: 0, outputTokens: 0, contextCharacters: 0 };
+    mockEntryId = history?.question({ question: item.question, answer: item.answer, candidateAnswer: '', source: mockSource === 'cv' ? 'mock-cv' : 'mock-md', category: item.category, deckId: item.id, cvAnchor: item.anchor || undefined, audioMs: 0, transcriptionMs: 0, ...tokens, model: mockSource === 'cv' ? modelName() : MOCK_MODEL, status: 'answering', askedAt: new Date(mockQuestionStartedAt).toISOString() });
     transcriber?.reset();
   }
   emit('mock-question', item);
@@ -319,11 +376,11 @@ function handleFinal(payload, source = 'automatic') {
     const command = mockCommand(utterance);
     if (command === 'start' || command === 'repeat') {
       if (mockPractice?.current) emit('mock-replay', mockPractice.current);
-      else showMockQuestion();
+      else showMockQuestion().catch(error => emit('error', error.message));
     }
     else if (command === 'reveal') revealMockAnswer();
-    else if (command === 'next') showMockQuestion(true);
-    else if (mockPractice?.current && !mockPractice.revealed) {
+    else if (command === 'next') showMockQuestion(true).catch(error => emit('error', error.message));
+    else if (mockPractice?.current && !mockPractice.revealed && !mockLoading) {
       mockAudioMs += details.audioMs || 0;
       mockTranscriptionMs += details.transcriptionMs || 0;
       const response = mockPractice.appendResponse(utterance);
@@ -379,23 +436,27 @@ app.whenReady().then(() => {
     stopSession();
     usageTotals = { input: 0, cached: 0, output: 0, answers: 0 };
     mode = ['mock', 'feedbacker'].includes(options?.mode) ? options.mode : 'live';
-    provider = mode === 'mock' ? 'offline' : options?.provider === 'api' ? 'api' : options?.provider === 'codex' ? 'codex' : options?.provider === 'anthropic' ? 'anthropic' : 'offline';
+    if (mode === 'live' && !FEATURES.liveAnswers) throw new Error('Choose Mock practice or Feedbacker. Live answers are not part of the Coach edition.');
+    mockSource = mode === 'mock' && options?.mockSource === 'cv' ? 'cv' : 'deck';
+    provider = mode === 'mock' && mockSource === 'deck' ? 'offline' : options?.provider === 'api' ? 'api' : options?.provider === 'codex' ? 'codex' : options?.provider === 'anthropic' ? 'anthropic' : 'offline';
+    if (mockSource === 'cv' && provider === 'offline') throw new Error('CV questions need an AI source: choose Codex, Claude API or OpenAI API.');
     captureMode = mode !== 'live' ? 'automatic' : options?.captureMode === 'manual' ? 'manual' : 'automatic';
     feedbackMicEnabled = mode === 'feedbacker' && Boolean(options?.feedbackMic);
-    if (provider === 'api' && mode !== 'mock') {
+    if (provider === 'api') {
       apiKey = String(options?.apiKey || '').trim();
       if (!apiKey) throw new Error('Enter your own OpenAI API key to use API mode.');
-    } else if (provider === 'anthropic' && mode !== 'mock') {
+    } else if (provider === 'anthropic') {
       apiKey = String(options?.apiKey || '').trim();
       if (!apiKey) throw new Error('Enter your own Anthropic API key to use Claude.');
-    } else if (provider === 'codex' && mode !== 'mock') {
+    } else if (provider === 'codex') {
       setCodexPath(options?.codexPath);
       await checkCodexLogin();
     }
     language = mode === 'feedbacker' ? 'en' : options?.language === 'sr' ? 'sr' : 'en';
     profile = String(options?.profile || '').slice(0, 4000);
     questionGate = new QuestionGate();
-    if (mode === 'mock') mockPractice = new MockPractice({ language, category: options?.mockCategory || 'all' });
+    if (mode === 'mock' && mockSource === 'cv') mockPractice = new CvPractice({ cv: options?.cv, language, category: options?.mockCategory || 'all', generate: (prompt, signal) => generateOnce(prompt, signal) });
+    else if (mode === 'mock') mockPractice = new MockPractice({ language, category: options?.mockCategory || 'all' });
     const onEvent = (type, payload) => {
         if (transcriber !== current) return;
         if (type === 'final') {
@@ -418,7 +479,7 @@ app.whenReady().then(() => {
         facilitatorTranscriber = mic;
         await mic.connect();
       }
-      history.start({ mode, captureMode, language, provider, model: mode === 'mock' ? MOCK_MODEL : provider === 'offline' && mode === 'feedbacker' ? 'asma-scaffold-v1' : provider === 'offline' ? OFFLINE_MODEL : provider === 'codex' ? CODEX_MODEL : provider === 'anthropic' ? CLAUDE_MODEL : API_MODEL });
+      history.start({ mode, captureMode, language, provider, mockSource: mode === 'mock' ? mockSource : undefined, model: mode === 'mock' && mockSource === 'deck' ? MOCK_MODEL : provider === 'offline' && mode === 'feedbacker' ? 'asma-scaffold-v1' : provider === 'offline' ? OFFLINE_MODEL : provider === 'codex' ? CODEX_MODEL : provider === 'anthropic' ? CLAUDE_MODEL : API_MODEL });
       if (mode === 'feedbacker') startFeedbackRound(1);
       const sessionId = sessionSerial;
       manualCapture = new ManualCapture({
@@ -478,8 +539,9 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('mock:begin', () => mode === 'mock' ? showMockQuestion() : null);
-  ipcMain.handle('mock:reveal', () => mode === 'mock' ? revealMockAnswer() : null);
+  ipcMain.handle('mock:reveal', () => mode === 'mock' && !mockLoading ? revealMockAnswer() : null);
   ipcMain.handle('mock:next', () => mode === 'mock' ? showMockQuestion(true) : null);
+  ipcMain.handle('app:features', () => ({ ...FEATURES }));
   ipcMain.handle('feedback:phase', async (_event, phase) => {
     if (mode !== 'feedbacker' || !feedbackRound || feedbackRound.generated || feedbackGenerating) return null;
     try {
@@ -554,10 +616,12 @@ app.whenReady().then(() => {
   ipcMain.handle('window:minimize', () => window?.minimize());
   ipcMain.handle('app:version', () => app.getVersion());
   createWindow();
-  globalShortcut.register('CommandOrControl+Shift+I', () => {
-    if (window?.isVisible()) window.hide();
-    else window?.show();
-  });
+  if (FEATURES.hideShortcut) {
+    globalShortcut.register('CommandOrControl+Shift+I', () => {
+      if (window?.isVisible()) window.hide();
+      else window?.show();
+    });
+  }
   app.on('activate', () => { if (!window) createWindow(); else window.show(); });
 });
 

@@ -33,5 +33,6 @@ contextBridge.exposeInMainWorld('overlay', {
   history: () => ipcRenderer.invoke('history:list'),
   historySummary: () => ipcRenderer.invoke('history:summary'),
   revealHistory: () => ipcRenderer.invoke('history:reveal'),
-  version: () => ipcRenderer.invoke('app:version')
+  version: () => ipcRenderer.invoke('app:version'),
+  features: () => ipcRenderer.invoke('app:features')
 });

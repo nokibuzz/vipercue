@@ -1,7 +1,7 @@
 {
   "name": "vipercue",
-  "version": "0.9.4",
-  "description": "Offline interview practice and live question companion",
+  "version": "0.10.0",
+  "description": "Desktop interview practice coach for workshops: mock practice, CV-based questions and ASMA feedback",
   "main": "src/main.cjs",
   "license": "UNLICENSED",
   "scripts": {
@@ -42,8 +42,8 @@
         }
       ],
       "extendInfo": {
-        "NSAudioCaptureUsageDescription": "Capture meeting audio to show a live transcript.",
-        "NSScreenCaptureDescription": "Capture system audio from a meeting window.",
+        "NSAudioCaptureUsageDescription": "Capture workshop meeting audio for a transcript and ASMA feedback.",
+        "NSScreenCaptureDescription": "Capture system audio from a workshop meeting window.",
         "NSMicrophoneUsageDescription": "Capture your workshop questions and follow-ups, or use microphone audio for practice."
       }
     }

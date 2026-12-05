@@ -100,5 +100,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release/*.dmg release/SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" release/*.dmg release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ViperCue $version preview" --notes-file docs/release-0.9.4.md --prerelease
+            gh release create "$tag" release/*.dmg release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ViperCue $version preview" --notes-file "docs/release-$version.md" --prerelease
           fi

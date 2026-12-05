@@ -1,7 +1,7 @@
 'use strict';
 
 // Run a development build with --remote-debugging-port=9243 first.
-// The question/answer, mock and dashboard images below contain demo data.
+// The CV, mock, dashboard and Feedbacker images below contain synthetic demo data.
 const fs = require('fs');
 const path = require('path');
 const WebSocket = require('ws');
@@ -40,33 +40,45 @@ async function main() {
   await send('Page.reload');
   await new Promise(resolve => setTimeout(resolve, 450));
   await screenshot('01-setup.png');
-  await evaluate('document.getElementById("mockMode").click();true');
-  await screenshot('02-mock-setup.png');
-  await evaluate('document.getElementById("liveMode").click();true');
-  await evaluate('document.getElementById("setup").classList.add("hidden");document.getElementById("sessionView").classList.remove("hidden");window.overlay.compact(true)');
-  for (const [name, language, question, manual] of [
-    ['03-live-en.png', 'en', 'What is a database index?', false],
-    ['06-live-sr-manual.png', 'sr', 'Kako biste optimizovali spor SQL upit?', true]
-  ]) {
-    const answer = findOfflineAnswer(question, language)?.answer;
-    if (!answer) throw new Error(`No offline answer for ${question}`);
-    await evaluate(`(()=>{
-      if (${JSON.stringify(language)} === 'sr') document.getElementById('uiSerbian').click();
-      document.getElementById('question').textContent=${JSON.stringify(question)};
-      document.getElementById('answer').textContent=${JSON.stringify(answer)};
-      document.getElementById('question').className='content-text';
-      document.getElementById('answer').className='content-text';
-      document.getElementById('statusText').textContent=${JSON.stringify(language === 'sr' ? 'SPREMNO ZA NOVO PITANJE' : 'READY FOR A NEW QUESTION')};
-      document.getElementById('providerBadge').textContent=${JSON.stringify(language === 'sr' ? 'LOKALNO · 0 TOKENA' : 'OFFLINE · 0 TOKENS')};
-      document.getElementById('languageBadge').textContent=${JSON.stringify(language.toUpperCase())};
-      document.getElementById('captureModeButton').textContent=${JSON.stringify(manual ? 'MANUELNO' : 'AUTO')};
-      document.getElementById('manualAction').classList.toggle('hidden',${!manual});
-      document.getElementById('manualAction').textContent=${JSON.stringify(language === 'sr' ? '● SNIMI PITANJE' : '● RECORD QUESTION')};
-      document.getElementById('captureHint').textContent=${JSON.stringify(language === 'sr' ? 'SISTEMSKI ZVUK' : 'SYSTEM AUDIO')};
-      return true;
-    })()`);
-    await screenshot(name);
-  }
+  const sampleCv = 'Synthetic sample CV. Backend engineer, 6 years. Built a Spring Boot payment service on PostgreSQL and Kafka. Reduced checkout errors by adding idempotency keys. Mentored two junior engineers. Led the migration of nightly batch jobs to AWS.';
+  await evaluate(`(()=>{
+    document.getElementById('cvSource').click();
+    document.getElementById('anthropicProvider').click();
+    document.getElementById('mockCategory').value='Java';
+    document.getElementById('cvText').value=${JSON.stringify(sampleCv)};
+    document.getElementById('setup').scrollTop=170;
+    return true;
+  })()`);
+  await screenshot('02-cv-setup.png');
+  await evaluate(`(async()=>{
+    document.getElementById('setup').scrollTop=0;
+    document.getElementById('answerArea').value=64;applyDisplaySettings();
+    document.getElementById('setup').classList.add('hidden');
+    document.getElementById('sessionView').classList.remove('hidden');
+    document.getElementById('captureModeButton').classList.add('hidden');
+    document.getElementById('manualAction').classList.add('hidden');
+    document.getElementById('startQuestions').classList.add('hidden');
+    document.getElementById('questionLabel').textContent='PRACTICE QUESTION';
+    document.getElementById('answerLabel').textContent='MODEL ANSWER';
+    document.getElementById('question').textContent='Your CV mentions idempotency keys in the payment service. How did you decide where to enforce them, and what trade-offs did you accept?';
+    document.getElementById('question').className='content-text';
+    document.getElementById('answer').textContent='From the CV: “Reduced checkout errors by adding idempotency keys”\\nA strong answer covers:\\n• The failure you saw and why retries caused it\\n• Where the key is stored and checked (API, database constraint)\\n• The trade-off: storage, expiry, latency\\n• How you verified the error rate afterward';
+    document.getElementById('answer').className='content-text';
+    document.getElementById('mockSpoken').classList.remove('hidden');
+    document.getElementById('mockSpoken').textContent='YOUR ANSWER: We saw duplicate charges when the mobile client retried, so we stored a key per checkout request…';
+    document.getElementById('statusText').textContent='ANSWER REVEALED';
+    document.getElementById('providerBadge').textContent='CLAUDE API';
+    document.getElementById('languageBadge').textContent='EN';
+    document.getElementById('captureHint').textContent='MICROPHONE';
+    document.getElementById('mockReveal').classList.remove('hidden');
+    document.getElementById('mockNext').classList.remove('hidden');
+    await window.overlay.compact(true);
+    fitAnswer();
+    await new Promise(resolve=>setTimeout(resolve,80));
+    return true;
+  })()`);
+  await screenshot('10-cv-practice.png');
+  await evaluate(`(()=>{document.getElementById('answerArea').value=76;applyDisplaySettings();return true;})()`);
   await evaluate(`(()=>{
     document.getElementById('uiEnglish').click();
     document.getElementById('providerBadge').textContent='OFFLINE · 0 TOKENS';
@@ -90,14 +102,16 @@ async function main() {
     document.getElementById('uiEnglish').click();
     document.getElementById('sessionView').classList.add('hidden');
     document.getElementById('setup').classList.remove('hidden');
+    document.getElementById('deckSource').click();
+    document.getElementById('cvText').value='';
     await window.overlay.compact(false);
     document.getElementById('historyPanel').open=true;
     await new Promise(resolve=>setTimeout(resolve,150));
     const dashboard=document.getElementById('dashboard');
     dashboard.replaceChildren();
     for(const [label,value] of [
-      ['Questions','1'],['Total tokens','0'],['Tokens / question','0'],['Average wait','1.2 s'],
-      ['Recognition','1.2 s'],['Answer','4 ms'],['90% of questions within','1.2 s'],['Offline match','100%']
+      ['Practice questions','1'],['Practice completed','1'],['Feedback rounds','1'],['Completed feedback','1'],
+      ['Feedback tokens','612'],['Feedback wait','3.4 s']
     ]){
       const cell=document.createElement('div');cell.className='dashboard-cell';
       const name=document.createElement('span');name.textContent=label;
@@ -105,10 +119,10 @@ async function main() {
       cell.append(name,amount);dashboard.append(cell);
     }
     const breakdown=document.createElement('div');breakdown.className='dashboard-breakdown';
-    breakdown.textContent='Offline: 1 question · 0 tokens/question · 1.2 s';dashboard.append(breakdown);
+    breakdown.textContent='Codex: 1 round · 612 tokens/round · 3.4 s';dashboard.append(breakdown);
     const practice=document.createElement('div');practice.className='dashboard-breakdown';
     practice.textContent='Mock practice: 1 completed question · 0 tokens';dashboard.append(practice);
-    document.getElementById('historyList').textContent='Example sessions · Live: 1 question · Mock: 1 completed question';
+    document.getElementById('historyList').textContent='Example sessions · Mock: 1 completed question · Feedbacker: 1 round';
     document.getElementById('historyPanel').scrollIntoView({block:'start'});
     return true;
   })()`);

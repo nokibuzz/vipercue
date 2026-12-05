@@ -2,8 +2,10 @@
 
 const el = id => document.getElementById(id);
 let uiLanguage = 'en';
-let mode = 'live';
-let interviewMode = 'live';
+let mode = 'mock';
+let interviewMode = 'mock';
+let mockSource = 'deck';
+let appFeatures = { liveAnswers: false };
 let language = 'en';
 let provider = 'offline';
 let interviewProvider = 'offline';
@@ -24,6 +26,8 @@ let feedbackActionBusy = false;
 const CODEX_PATH_STORAGE_KEY = 'vipercue-codex-path';
 
 const t = key => window.ViperCueI18n.translate(key, uiLanguage);
+const aiSource = () => mode !== 'mock' || mockSource === 'cv';
+const PRACTICE_INTRO = 'Practice interviews aloud with a prepared deck or questions built from a CV, or run an ASMA feedback workshop.';
 function number(value) { return Number(value || 0).toLocaleString(uiLanguage === 'sr' ? 'sr-RS' : 'en-US'); }
 function duration(ms) { return ms > 0 && ms < 100 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`; }
 
@@ -155,7 +159,7 @@ async function loadHistory() {
     box.className = 'history-item';
     const summary = document.createElement('summary');
     const tokens = session.questions.reduce((sum, q) => sum + (q.inputTokens || 0) + (q.outputTokens || 0), 0);
-    summary.textContent = `${new Date(session.startedAt).toLocaleString(uiLanguage === 'sr' ? 'sr-RS' : 'en-US')} · ${session.mode === 'feedbacker' ? t('FEEDBACKER') : session.mode === 'mock' ? 'MOCK' : 'LIVE'} · ${session.questions.length} ${session.mode === 'feedbacker' ? t('rounds') : t('questions')} · ${number(tokens)} ${t('tokens')}`;
+    summary.textContent = `${new Date(session.startedAt).toLocaleString(uiLanguage === 'sr' ? 'sr-RS' : 'en-US')} · ${session.mode === 'feedbacker' ? t('FEEDBACKER') : session.mode === 'mock' ? (session.mockSource === 'cv' ? 'MOCK · CV' : 'MOCK') : 'LIVE'} · ${session.questions.length} ${session.mode === 'feedbacker' ? t('rounds') : t('questions')} · ${number(tokens)} ${t('tokens')}`;
     box.append(summary);
     const meta = document.createElement('div');
     meta.className = 'history-meta';
@@ -279,33 +283,54 @@ function setMode(next) {
   mode = next;
   if (mode !== 'feedbacker') interviewMode = mode;
   if (leavingFeedback) setProvider(interviewProvider);
-  if (mode === 'mock') setProvider('offline');
+  if (mode === 'mock') setProvider(mockSource === 'cv' ? (provider === 'offline' ? 'codex' : provider) : 'offline');
   if (enteringFeedback && provider === 'offline') setProvider('codex');
   el('interviewWorkflow').classList.toggle('selected', mode !== 'feedbacker');
   el('feedbackWorkflow').classList.toggle('selected', mode === 'feedbacker');
-  el('interviewModeField').classList.toggle('hidden', mode === 'feedbacker');
+  el('interviewModeField').classList.toggle('hidden', mode === 'feedbacker' || !appFeatures.liveAnswers);
   el('feedbackIntro').classList.toggle('hidden', mode !== 'feedbacker');
-  el('shiftNote').classList.toggle('hidden', mode === 'feedbacker');
-  el('introDescription').textContent = mode === 'feedbacker' ? t('Capture workshop speech and draft evidence-based ASMA feedback.') : t('Choose your language and audio source. Offline mode recognizes speech and finds prepared answers without AI tokens.');
-  el('providerFieldLabel').textContent = mode === 'feedbacker' ? t('FEEDBACK SOURCE') : t('ANSWER SOURCE');
+  el('shiftNote').classList.toggle('hidden', mode !== 'live');
+  el('shareNote').classList.toggle('hidden', mode !== 'live');
+  el('introDescription').textContent = mode === 'feedbacker' ? t('Capture workshop speech and draft evidence-based ASMA feedback.') : appFeatures.liveAnswers ? t('Choose your language and audio source. Offline mode recognizes speech and finds prepared answers without AI tokens.') : t(PRACTICE_INTRO);
+  el('providerFieldLabel').textContent = mode === 'feedbacker' ? t('FEEDBACK SOURCE') : mode === 'mock' ? t('QUESTION AI SOURCE') : t('ANSWER SOURCE');
   el('offlineProviderDescription').textContent = mode === 'feedbacker' ? t('ASMA checklist') : t('0 AI tokens');
-  el('codexProviderDescription').textContent = mode === 'feedbacker' ? t('AI recap') : t('AI answer');
+  el('codexProviderDescription').textContent = mode === 'feedbacker' ? t('AI recap') : mode === 'mock' ? t('AI question') : t('AI answer');
   el('microphoneOption').textContent = mode === 'feedbacker' ? t('Microphone · room audio') : t('Microphone · fallback');
   el('spokenLanguageField').classList.toggle('hidden', mode === 'feedbacker');
   el('liveMode').classList.toggle('selected', mode === 'live');
   el('mockMode').classList.toggle('selected', mode === 'mock');
   el('captureModeField').classList.toggle('hidden', mode !== 'live');
   el('mockCategoryField').classList.toggle('hidden', mode !== 'mock');
-  el('providerField').classList.toggle('hidden', mode === 'mock');
-  el('codexPathField').classList.toggle('hidden', mode === 'mock' || provider !== 'codex');
+  el('mockSourceField').classList.toggle('hidden', mode !== 'mock');
+  el('deckSource').classList.toggle('selected', mockSource === 'deck');
+  el('cvSource').classList.toggle('selected', mockSource === 'cv');
+  el('cvField').classList.toggle('hidden', mode !== 'mock' || mockSource !== 'cv');
+  el('mockDeckNote').classList.toggle('hidden', mockSource === 'cv');
+  el('offlineProvider').classList.toggle('hidden', mode === 'mock');
+  el('providerField').classList.toggle('hidden', !aiSource());
+  el('codexPathField').classList.toggle('hidden', !aiSource() || provider !== 'codex');
   el('sourceField').classList.toggle('hidden', mode === 'mock');
   updateFeedbackMicUi();
   el('profileField').classList.toggle('hidden', mode !== 'live');
-  el('apiKeyField').classList.toggle('hidden', mode === 'mock' || !['api', 'anthropic'].includes(provider));
+  el('apiKeyField').classList.toggle('hidden', !aiSource() || !['api', 'anthropic'].includes(provider));
   el('apiKeyLabel').textContent = provider === 'anthropic' ? t('ANTHROPIC API KEY') : t('OPENAI API KEY');
-  el('testAnthropic').classList.toggle('hidden', mode === 'mock' || provider !== 'anthropic');
-  el('anthropicStatus').classList.toggle('hidden', mode === 'mock' || provider !== 'anthropic');
+  el('testAnthropic').classList.toggle('hidden', !aiSource() || provider !== 'anthropic');
+  el('anthropicStatus').classList.toggle('hidden', !aiSource() || provider !== 'anthropic');
   el('start').textContent = mode === 'mock' ? t('▶ START MOCK') : mode === 'feedbacker' ? t('▶ START FEEDBACKER') : t('▶ START LIVE');
+}
+
+function setMockSource(next) {
+  if (running || starting) return;
+  mockSource = next === 'cv' ? 'cv' : 'deck';
+  setMode('mock');
+}
+
+function applyFeatures(next) {
+  appFeatures = { liveAnswers: Boolean(next?.liveAnswers) };
+  el('liveMode').classList.toggle('hidden', !appFeatures.liveAnswers);
+  el('interviewModeField').classList.toggle('hidden', !appFeatures.liveAnswers || mode === 'feedbacker');
+  if (!appFeatures.liveAnswers && mode === 'live') setMode('mock');
+  else setMode(mode);
 }
 
 function setLanguage(next) {
@@ -327,11 +352,11 @@ function setProvider(next) {
   el('codexProvider').classList.toggle('selected', provider === 'codex');
   el('anthropicProvider').classList.toggle('selected', provider === 'anthropic');
   el('apiProvider').classList.toggle('selected', provider === 'api');
-  el('apiKeyField').classList.toggle('hidden', !['api', 'anthropic'].includes(provider) || mode === 'mock');
+  el('apiKeyField').classList.toggle('hidden', !['api', 'anthropic'].includes(provider) || !aiSource());
   el('apiKeyLabel').textContent = provider === 'anthropic' ? t('ANTHROPIC API KEY') : t('OPENAI API KEY');
-  el('testAnthropic').classList.toggle('hidden', provider !== 'anthropic' || mode === 'mock');
-  el('anthropicStatus').classList.toggle('hidden', provider !== 'anthropic' || mode === 'mock');
-  el('codexPathField').classList.toggle('hidden', provider !== 'codex' || mode === 'mock');
+  el('testAnthropic').classList.toggle('hidden', provider !== 'anthropic' || !aiSource());
+  el('anthropicStatus').classList.toggle('hidden', provider !== 'anthropic' || !aiSource());
+  el('codexPathField').classList.toggle('hidden', provider !== 'codex' || !aiSource());
 }
 
 function setTransparency(percent) {
@@ -473,7 +498,7 @@ async function start() {
     const codexPath = el('codexPath').value.trim();
     const feedbackMic = mode === 'feedbacker' && el('source').value === 'system' && el('feedbackMic').checked;
     localStorage.setItem(CODEX_PATH_STORAGE_KEY, codexPath);
-    await window.overlay.start({ mode, captureMode, feedbackMic, language: mode === 'feedbacker' ? 'en' : language, provider, codexPath, mockCategory: el('mockCategory').value, apiKey: el('apiKey').value, profile: mode === 'live' ? el('profile').value : '' });
+    await window.overlay.start({ mode, captureMode, feedbackMic, language: mode === 'feedbacker' ? 'en' : language, provider, codexPath, mockCategory: el('mockCategory').value, mockSource, cv: mode === 'mock' && mockSource === 'cv' ? el('cvText').value : '', apiKey: el('apiKey').value, profile: mode === 'live' ? el('profile').value : '' });
     await captureAudio(feedbackMic);
     running = true;
     questionPhase = 'open';
@@ -483,7 +508,7 @@ async function start() {
     el('questionLabel').textContent = mode === 'feedbacker' ? t('WORKSHOP TRANSCRIPT') : mode === 'mock' ? t('Practice question') : t('QUESTION');
     el('answerLabel').textContent = mode === 'feedbacker' ? t('ASMA FEEDBACK') : mode === 'mock' ? t('MODEL ANSWER') : t('SUGGESTED ANSWER');
     el('languageBadge').textContent = (mode === 'feedbacker' ? 'en' : language).toUpperCase();
-    el('providerBadge').textContent = mode === 'mock' || provider === 'offline' ? t('OFFLINE · 0 TOKENS') : provider === 'codex' ? 'CODEX' : provider === 'anthropic' ? 'CLAUDE API' : 'OPENAI API';
+    el('providerBadge').textContent = (mode === 'mock' && mockSource === 'deck') || provider === 'offline' ? t('OFFLINE · 0 TOKENS') : provider === 'codex' ? 'CODEX' : provider === 'anthropic' ? 'CLAUDE API' : 'OPENAI API';
     el('statusText').textContent = mode === 'feedbacker' ? t('ROUND 1 · CANDIDATE') : mode === 'mock' ? t('LISTENING TO YOUR ANSWER') : t('LISTENING TO INTERVIEWER');
     el('captureHint').textContent = feedbackMic ? t('SYSTEM AUDIO + YOUR MIC') : mode === 'mock' || el('source').value === 'microphone' ? t('MICROPHONE') : t('SYSTEM AUDIO');
     setText('question', mode === 'feedbacker' ? t('Listening to the candidate…') : t('Waiting for a question…'), 'placeholder');
@@ -583,6 +608,8 @@ el('testAnthropic').addEventListener('click', async () => {
   } finally { el('testAnthropic').disabled = false; }
 });
 el('offlineProvider').addEventListener('click', () => setProvider('offline'));
+el('deckSource').addEventListener('click', () => setMockSource('deck'));
+el('cvSource').addEventListener('click', () => setMockSource('cv'));
 el('apiProvider').addEventListener('click', () => setProvider('api'));
 el('opacity').addEventListener('input', event => setTransparency(event.target.value));
 el('answerFont').addEventListener('input', applyDisplaySettings);
@@ -632,6 +659,14 @@ window.overlay.onEvent(({ type, payload }) => {
       el('feedbackGenerate').disabled = true;
       for (const id of ['feedbackQuestion', 'feedbackCandidate', 'feedbackReviewer1', 'feedbackReviewer2', 'feedbackRating']) el(id).disabled = true;
     }
+  } else if (type === 'mock-loading' && mode === 'mock') {
+    mockResponse = '';
+    showMockSpeech('');
+    setText('question', t('Preparing a question from the CV…'), 'loading');
+    setText('answer', t('The answer guide appears after SHOW ANSWER.'), 'placeholder');
+    el('statusText').textContent = `${t('PRACTICE')} ${payload.index}/${payload.total}`;
+    el('mockReveal').disabled = true;
+    el('mockNext').disabled = true;
   } else if (type === 'mock-question' && mode === 'mock') {
     mockResponse = '';
     showMockSpeech('');
@@ -685,6 +720,7 @@ window.overlay.onEvent(({ type, payload }) => {
     el('usageSession').textContent = `${number(total.input + total.output)} ${t('tokens')} · ${total.answers} ${t('answers')}`;
     if (usageVisible) refreshUsage();
   } else if (type === 'error') {
+    if (mode === 'mock') el('mockNext').disabled = false;
     setText('answer', payload, 'error');
     el('statusText').textContent = t('ERROR');
   } else if (type === 'closed' && running) {
@@ -695,3 +731,4 @@ window.overlay.onEvent(({ type, payload }) => {
 setTransparency(el('opacity').value);
 applyDisplaySettings();
 setUiLanguage('en');
+window.overlay.features().then(applyFeatures).catch(() => applyFeatures({ liveAnswers: false }));
